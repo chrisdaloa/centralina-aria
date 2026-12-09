@@ -80,7 +80,7 @@ PREFERITI = """
 AGGIORNAMENTO = """
 ;(() => {
   const riquadro = document.createElement("div");
-  riquadro.style.cssText = "display:none;font-family:system-ui,sans-serif;max-width:700px;margin:8px auto;padding:12px 14px;border:2px solid #ff9800;border-radius:10px;text-align:center";
+  riquadro.style.cssText = "display:none;position:sticky;top:8px;z-index:50;background:#1b1b1b;box-shadow:0 2px 12px #000a;font-family:system-ui,sans-serif;max-width:700px;margin:8px auto;padding:12px 14px;border:2px solid #ff9800;border-radius:10px;text-align:center";
   const testo = document.createElement("p");
   testo.style.cssText = "margin:0 0 8px";
   const pulsante = document.createElement("button");
@@ -104,6 +104,7 @@ AGGIORNAMENTO = """
   riquadro.append(testo, barra, tempo, pulsante);
   document.body.prepend(riquadro);
   let attesa = "";  // versione che si sta installando
+  let avvisoFino = 0;  // finché non scade, il riquadro mostra la risposta a "Cerca aggiornamenti"
   let inizio = 0;
   pulsante.onclick = async () => {
     const stato = await leggi();
@@ -136,7 +137,7 @@ AGGIORNAMENTO = """
         testo.textContent = "L'aggiornamento non è riuscito. Ricarica la pagina e riprova.";
         return;
       }
-    } else if (stato) {
+    } else if (stato && Date.now() > avvisoFino) {
       const nuovo = stato.state === "UPDATE AVAILABLE";
       riquadro.style.display = nuovo ? "block" : "none";
       if (nuovo) testo.textContent = `È disponibile la versione ${stato.value} (installata: ${stato.current_version}).`;
@@ -144,6 +145,36 @@ AGGIORNAMENTO = """
     setTimeout(controlla, 5000);
   };
   controlla();
+
+  // Risposta visibile al pulsante "Cerca aggiornamenti", che da solo non mostra niente
+  customElements.whenDefined("esp-app").then(async () => {
+    const app = document.querySelector("esp-app");
+    await app.updateComplete;
+    await customElements.whenDefined("esp-entity-table");
+    const tabella = app.shadowRoot.querySelector("esp-entity-table");
+    await tabella.updateComplete;
+    tabella.shadowRoot.addEventListener("click", async (evento) => {
+      const riga = evento.composedPath().find((e) => e.classList?.contains("entity-row"));
+      if (riga?.children[1]?.textContent.trim() !== "Cerca aggiornamenti" || attesa) return;
+      avvisoFino = Date.now() + 60000;
+      pulsante.style.display = "none";
+      riquadro.style.display = "block";
+      testo.textContent = "Cerco aggiornamenti…";
+      await new Promise((ok) => setTimeout(ok, 8000));
+      const stato = await leggi().catch(() => null);
+      if (stato?.state === "UPDATE AVAILABLE") {
+        avvisoFino = 0;
+        pulsante.style.display = "";
+        testo.textContent = `È disponibile la versione ${stato.value} (installata: ${stato.current_version}).`;
+      } else if (stato?.state === "NO UPDATE") {
+        testo.textContent = `Nessun aggiornamento: la versione ${stato.current_version} è l'ultima.`;
+        avvisoFino = Date.now() + 8000;
+      } else {
+        testo.textContent = "Non riesco a controllare gli aggiornamenti: riprova tra poco.";
+        avvisoFino = Date.now() + 8000;
+      }
+    }, true);
+  });
 })();
 """
 
@@ -160,6 +191,8 @@ LUCCHETTO = """
   let bloccato = true;
   let scadenza = 0;
   const applica = () => {
+    const registro = app.shadowRoot.querySelector("esp-log");  // il registro tecnico si vede solo a modifiche sbloccate
+    if (registro) registro.style.display = bloccato ? "none" : "";
     for (const riga of tabella.shadowRoot.querySelectorAll("div.entity-row")) {
       const [, nome, comando] = riga.children;
       if (!comando?.querySelector("input,button,select,textarea")) continue;

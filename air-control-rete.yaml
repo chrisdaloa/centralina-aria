@@ -1,14 +1,15 @@
-# Centralina per la rete Aria Libera: monitoraggio della qualità dell'aria (non un sistema
-# di allarme). Sensori PMS5003, SGP41, BME280. Nessun segreto compilato: WiFi, token e
-# indirizzo di raccolta si impostano dalla scheda.
+# Centralina per la rete di centraline: monitoraggio della qualità dell'aria (non un sistema
+# di allarme). Sensori come air-control.yaml (PMS5003, SGP41, BME280), ma senza Home Assistant
+# e senza segreti compilati: WiFi, token e indirizzo di raccolta si impostano dalla scheda.
+# Piano e formato dei dati: docs/piano-rete.md. Il firmware in uso (air-control.yaml) è un'altra cosa.
 
 substitutions:
-  versione: "0.4.2"
-  # Chiave privata per firmare il firmware: non va pubblicata (vedi README)
+  versione: "0.4.3"
+  # Chiave privata per firmare il firmware: sta fuori dal repository e va conservata
   chiave_firma: firma.pem
   # Password della rete WiFi di configurazione (uguale per tutte le schede, serve solo alla prima accensione)
   password_ap: "aria-setup"
-  # Indirizzo da cui la scheda cerca gli aggiornamenti
+  # Indirizzo da cui la scheda cerca gli aggiornamenti (da creare: vedi piano)
   indirizzo_aggiornamenti: "https://airdata.1612.it/firmware/manifest.json"
 
 esphome:
@@ -68,8 +69,8 @@ web_server:
   # pannello.js si genera con pannello.py: vedi le istruzioni nel file.
   js_url: ""
   js_include: pannello.js
-  # Il registro tecnico si legge via USB: nella pagina confonde soltanto
-  log: false
+  # Il registro tecnico compare in fondo al pannello solo a modifiche sbloccate (vedi pannello.py)
+  log: true
   sorting_groups:
     - id: sez_aria
       name: "Aria adesso"
@@ -484,7 +485,7 @@ interval:
                   then:
                     - lambda: id(ultimo_invio).publish_state("Server non raggiungibile");
 
-# Stima best-effort della sorgente di un picco di fumo (soglie da tarare).
+# Stima best-effort della sorgente di un picco di fumo (come air-control.yaml; soglie da tarare).
 script:
   - id: applica_protezione
     then:
