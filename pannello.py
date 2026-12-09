@@ -104,9 +104,11 @@ COLLEGAMENTO = """
       return;
     }
     // Il sito è quello dell'indirizzo di raccolta, così vale anche per un servizio diverso dal nostro
-    let sito = "https://airdata.1612.it";
+    let sito = "https://arialibera.1612.it";
     try { sito = new URL(await leggi("/text/Indirizzo%20di%20raccolta")).origin; } catch (e) {}
-    link.href = sito + (esito === "Token non impostato" ? "/iscrizione" : "/");
+    // L'iscrizione si apre solo da qui: il sito riceve il MAC, così sa da quale scheda arriva la richiesta
+    const mac = (await leggi("/text_sensor/Indirizzo%20MAC")) || "";
+    link.href = sito + (esito === "Token non impostato" ? "/iscrizione?scheda=" + encodeURIComponent(mac) : "/");
     link.target = "_blank";
     link.rel = "noopener";
     riquadro.style.display = "block";

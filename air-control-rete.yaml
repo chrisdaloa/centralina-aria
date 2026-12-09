@@ -4,13 +4,13 @@
 # Piano e formato dei dati: docs/piano-rete.md. Il firmware in uso (air-control.yaml) è un'altra cosa.
 
 substitutions:
-  versione: "0.4.4"
+  versione: "0.4.5"
   # Chiave privata per firmare il firmware: sta fuori dal repository e va conservata
   chiave_firma: firma.pem
   # Password della rete WiFi di configurazione (uguale per tutte le schede, serve solo alla prima accensione)
   password_ap: "aria-setup"
   # Indirizzo da cui la scheda cerca gli aggiornamenti (da creare: vedi piano)
-  indirizzo_aggiornamenti: "https://airdata.1612.it/firmware/manifest.json"
+  indirizzo_aggiornamenti: "https://arialibera.1612.it/firmware/manifest.json"
 
 esphome:
   name: centralina-aria
@@ -407,7 +407,7 @@ text:
     id: url_raccolta
     mode: text
     max_length: 128
-    initial_value: "https://airdata.1612.it/api/v1/misure"
+    initial_value: "https://arialibera.1612.it/api/v1/misure"
     optimistic: true
     restore_value: true
     entity_category: config
