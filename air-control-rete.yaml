@@ -1,0 +1,632 @@
+# Centralina per la rete Aria Libera: monitoraggio della qualità dell'aria (non un sistema
+# di allarme). Sensori PMS5003, SGP41, BME280. Nessun segreto compilato: WiFi, token e
+# indirizzo di raccolta si impostano dalla scheda.
+
+substitutions:
+  versione: "0.4.1"
+  # Chiave privata per firmare il firmware: non va pubblicata (vedi README)
+  chiave_firma: firma.pem
+  # Password della rete WiFi di configurazione (uguale per tutte le schede, serve solo alla prima accensione)
+  password_ap: "aria-setup"
+  # Indirizzo da cui la scheda cerca gli aggiornamenti
+  indirizzo_aggiornamenti: "https://airdata.1612.it/firmware/manifest.json"
+
+esphome:
+  name: centralina-aria
+  # Il nome diventa centralina-aria-xxxxxx, con gli ultimi 3 byte del MAC
+  name_add_mac_suffix: true
+  friendly_name: Centralina aria
+  includes:
+    - rete.h
+  build_flags:
+    # Vedi __wrap_httpd_start in rete.h
+    - -Wl,--wrap=httpd_start
+  project:
+    name: airdata.centralina
+    version: ${versione}
+  on_boot:
+    # Prima del server web e del WiFi: l'eventuale password deve valere dalla prima richiesta
+    priority: 500
+    then:
+      - script.execute: applica_protezione
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    advanced:
+      # Serve alla firma RSA: schede ESP32 di revisione 3.0 o successiva
+      minimum_chip_revision: "3.0"
+      # La scheda accetta aggiornamenti via rete solo se firmati con la stessa chiave.
+      # Via cavo USB resta possibile caricare qualsiasi firmware.
+      signed_ota_verification:
+        signing_key: ${chiave_firma}
+        signing_scheme: rsa3072
+
+logger:
+
+debug:
+  update_interval: 60s
+
+wifi:
+  # Nessuna rete compilata: senza credenziali la scheda crea la rete di configurazione
+  # (captive portal) e si può configurare anche dal browser via USB (improv_serial).
+  # Con ap: configurato non c'è riavvio automatico per rete assente: la scheda continua a riprovare.
+  ap:
+    password: ${password_ap}
+  power_save_mode: none
+  post_connect_roaming: false
+
+captive_portal:
+
+improv_serial:
+
+web_server:
+  port: 80
+  version: 3
+  # Pannello dentro la scheda (si apre anche senza internet) e centrato.
+  # pannello.js si genera con pannello.py: vedi le istruzioni nel file.
+  js_url: ""
+  js_include: pannello.js
+  # Il registro tecnico si legge via USB: nella pagina confonde soltanto
+  log: false
+  sorting_groups:
+    - id: sez_aria
+      name: "Aria adesso"
+      sorting_weight: 10
+    - id: sez_pubblicazione
+      name: "Pubblicazione"
+      sorting_weight: 20
+    - id: sez_rete
+      name: "Rete"
+      sorting_weight: 25
+    - id: sez_impostazioni
+      name: "Impostazioni"
+      sorting_weight: 30
+    - id: sez_firmware
+      name: "Firmware"
+      sorting_weight: 40
+    - id: sez_avanzate
+      name: "Avanzate"
+      sorting_weight: 50
+  auth:
+    username: admin
+    # Segnaposto: lo script applica_protezione mette la password scelta, oppure nessuna (pannello aperto)
+    password: "segnaposto-sostituita-all-avvio"
+    type: digest
+
+ota:
+  - platform: esphome
+    id: ota_esphome
+    # Vuota ma presente: la password scelta si imposta con applica_protezione
+    password: ""
+  - platform: web_server
+  - platform: http_request
+
+http_request:
+  timeout: 10s
+  verify_ssl: true
+
+update:
+  - platform: http_request
+    name: "Firmware"
+    web_server:
+      sorting_group_id: sez_firmware
+      sorting_weight: 2
+    source: ${indirizzo_aggiornamenti}
+
+i2c:
+  sda: 21
+  scl: 22
+  scan: true
+
+uart:
+  rx_pin: 16
+  tx_pin: 17
+  baud_rate: 9600
+
+sensor:
+  - platform: bme280_i2c
+    address: 0x76
+    update_interval: 60s
+    temperature:
+      name: "Temperatura"
+      web_server:
+        sorting_group_id: sez_aria
+        sorting_weight: 4
+      id: bme_temp
+      on_value:
+        then:
+          - lambda: rete::temperatura.aggiungi(x);
+    humidity:
+      name: "Umidità"
+      web_server:
+        sorting_group_id: sez_aria
+        sorting_weight: 5
+      id: bme_hum
+      on_value:
+        then:
+          - lambda: rete::umidita.aggiungi(x);
+    pressure:
+      name: "Pressione"
+      web_server:
+        sorting_group_id: sez_aria
+        sorting_weight: 6
+      on_value:
+        then:
+          - lambda: rete::pressione.aggiungi(x);
+
+  - platform: sgp4x
+    update_interval: 1s   # l'algoritmo Sensirion richiede campionamento a 1 Hz
+    voc_index:
+      name: "VOC Index"
+      web_server:
+        sorting_group_id: sez_aria
+        sorting_weight: 7
+      id: voc_idx
+      filters:
+        - sliding_window_moving_average:
+            window_size: 60
+            send_every: 60
+      on_value:
+        then:
+          - lambda: rete::voc.aggiungi(x);
+    nox_index:
+      name: "NOx Index"
+      web_server:
+        sorting_group_id: sez_aria
+        sorting_weight: 8
+      id: nox_idx
+      filters:
+        - sliding_window_moving_average:
+            window_size: 60
+            send_every: 60
+      on_value:
+        then:
+          - lambda: rete::nox.aggiungi(x);
+    compensation:
+      humidity_source: bme_hum
+      temperature_source: bme_temp
+
+  - platform: pmsx003
+    type: PMSX003
+    pm_1_0:
+      name: "PM1.0"
+      web_server:
+        sorting_group_id: sez_aria
+        sorting_weight: 1
+      id: pm_1
+      on_value:
+        then:
+          - lambda: rete::pm1.aggiungi(x);
+    pm_2_5:
+      name: "PM2.5"
+      web_server:
+        sorting_group_id: sez_aria
+        sorting_weight: 2
+      id: pm_25
+      on_value:
+        then:
+          - lambda: rete::pm25.aggiungi(x);
+    # Valore standard (CF=1) del PM2.5: la correzione EPA si calcola sul server
+    pm_2_5_std:
+      name: "PM2.5 CF1"
+      web_server:
+        sorting_group_id: sez_avanzate
+        sorting_weight: 9
+      id: pm_25_cf1
+      entity_category: diagnostic
+      on_value:
+        then:
+          - lambda: rete::pm25_cf1.aggiungi(x);
+    pm_10_0:
+      name: "PM10"
+      web_server:
+        sorting_group_id: sez_aria
+        sorting_weight: 3
+      id: pm_10
+      # Ultimo dei tre pubblicato per ogni lettura: PM1.0 e PM2.5 sono già aggiornati
+      on_value:
+        then:
+          - lambda: rete::pm10.aggiungi(x);
+          - script.execute: valuta_picco
+    update_interval: 30s
+
+  - platform: wifi_signal
+    name: "Segnale WiFi"
+    web_server:
+      sorting_group_id: sez_rete
+      sorting_weight: 3
+    id: segnale_wifi
+    update_interval: 60s
+    entity_category: diagnostic
+
+  - platform: debug
+    free:
+      name: "Memoria libera"
+      web_server:
+        sorting_group_id: sez_avanzate
+        sorting_weight: 11
+      entity_category: diagnostic
+  - platform: uptime
+    name: "Uptime"
+    web_server:
+      sorting_group_id: sez_avanzate
+      sorting_weight: 12
+    entity_category: diagnostic
+    update_interval: 60s
+
+text_sensor:
+  # Rete a cui è collegata la scheda: si vede solo nel pannello, non viene inviata
+  - platform: wifi_info
+    ssid:
+      name: "Rete WiFi"
+      web_server:
+        sorting_group_id: sez_rete
+        sorting_weight: 2
+    ip_address:
+      name: "Indirizzo IP"
+      web_server:
+        sorting_group_id: sez_rete
+        sorting_weight: 4
+    mac_address:
+      name: "Indirizzo MAC"
+      web_server:
+        sorting_group_id: sez_rete
+        sorting_weight: 5
+  - platform: template
+    name: "Indirizzo del pannello"
+    web_server:
+      sorting_group_id: sez_rete
+      sorting_weight: 1
+    icon: mdi:web
+    entity_category: diagnostic
+    lambda: return {std::string("http://") + App.get_name().c_str() + ".local"};
+    update_interval: 60s
+  - platform: template
+    name: "Versione installata"
+    web_server:
+      sorting_group_id: sez_firmware
+      sorting_weight: 1
+    icon: mdi:chip
+    entity_category: diagnostic
+    lambda: return {"${versione}"};
+    update_interval: 60s
+  - platform: template
+    name: "Protezione del pannello"
+    web_server:
+      sorting_group_id: sez_impostazioni
+      sorting_weight: 1
+    id: stato_protezione
+    entity_category: diagnostic
+  - platform: debug
+    reset_reason:
+      name: "Motivo riavvio"
+      web_server:
+        sorting_group_id: sez_avanzate
+        sorting_weight: 13
+      id: motivo_riavvio
+      entity_category: diagnostic
+  - platform: template
+    name: "Sorgente probabile"
+    web_server:
+      sorting_group_id: sez_aria
+      sorting_weight: 10
+    id: sorgente_probabile
+    icon: mdi:smoke
+    update_interval: never
+  # Esito dell'ultimo invio: serve a chi monta la centralina per capire se i dati arrivano
+  - platform: template
+    name: "Ultimo invio"
+    web_server:
+      sorting_group_id: sez_pubblicazione
+      sorting_weight: 1
+    id: ultimo_invio
+    icon: mdi:cloud-upload
+    update_interval: never
+
+binary_sensor:
+  # Password dimenticata: tenere premuto il tasto BOOT della scheda per 10 secondi la toglie
+  - platform: gpio
+    id: tasto_boot
+    internal: true
+    pin:
+      number: 0
+      inverted: true
+      mode: INPUT_PULLUP
+      ignore_strapping_warning: true
+    on_press:
+      - delay: 10s
+      - if:
+          condition:
+            binary_sensor.is_on: tasto_boot
+          then:
+            - script.execute: togli_password
+  - platform: template
+    name: "Picco di particolato"
+    web_server:
+      sorting_group_id: sez_aria
+      sorting_weight: 9
+    id: picco_pm
+
+button:
+  - platform: template
+    name: "Togli la password del pannello"
+    web_server:
+      sorting_group_id: sez_impostazioni
+      sorting_weight: 3
+    entity_category: config
+    on_press:
+      - script.execute: togli_password
+
+text:
+  # Facoltativa, da 8 a 16 caratteri (utente: admin). Non viene mai restituita né scritta nei log.
+  - platform: template
+    name: "Password del pannello"
+    web_server:
+      sorting_group_id: sez_impostazioni
+      sorting_weight: 2
+    mode: password
+    max_length: 16
+    entity_category: config
+    set_action:
+      - lambda: |-
+          if (x.size() < 8) {
+            id(stato_protezione).publish_state("Password troppo corta: minimo 8 caratteri");
+            return;
+          }
+          strncpy(id(password_dispositivo), x.c_str(), sizeof(id(password_dispositivo)) - 1);
+          id(password_dispositivo)[sizeof(id(password_dispositivo)) - 1] = 0;
+          id(applica_protezione).execute();
+  - platform: template
+    name: "Token di raccolta"
+    web_server:
+      sorting_group_id: sez_pubblicazione
+      sorting_weight: 2
+    id: token_raccolta
+    mode: password
+    max_length: 64
+    optimistic: true
+    restore_value: true
+    entity_category: config
+  - platform: template
+    name: "Indirizzo di raccolta"
+    web_server:
+      sorting_group_id: sez_avanzate
+      sorting_weight: 8
+    id: url_raccolta
+    mode: text
+    max_length: 128
+    initial_value: "https://airdata.1612.it/api/v1/misure"
+    optimistic: true
+    restore_value: true
+    entity_category: config
+
+globals:
+  # Password facoltativa del pannello e degli aggiornamenti; vuota: pannello aperto
+  - id: password_dispositivo
+    type: char[17]
+    restore_value: true
+  - id: pm25_base        # media lenta di PM2.5, congelata durante un picco
+    type: float
+    initial_value: "NAN"
+  - id: letture_sopra    # letture consecutive sopra soglia
+    type: int
+    initial_value: "0"
+
+# Una volta ogni 2 minuti: medie dell'intervallo in un invio. Se la rete manca o l'invio
+# fallisce, i dati di quell'intervallo si perdono (nessun accumulo in memoria).
+interval:
+  - interval: 120s
+    then:
+      - lambda: |-
+          rete::corpo.clear();
+          if (id(token_raccolta).state.empty()) {
+            id(ultimo_invio).publish_state("Token non impostato");
+            rete::azzera();
+            return;
+          }
+          if (!wifi::global_wifi_component->is_connected()) {
+            rete::azzera();
+            return;
+          }
+          // Le intestazioni devono restare vive durante l'invio: stringa globale
+          rete::autorizzazione = "Bearer " + id(token_raccolta).state;
+          rete::corpo = rete::costruisci(
+              "rete-${versione}", get_mac_address(), millis() / 1000, id(segnale_wifi).state,
+              esp_get_free_heap_size(), id(motivo_riavvio).state);
+      - if:
+          condition:
+            lambda: return !rete::corpo.empty();
+          then:
+            - http_request.post:
+                url: !lambda return id(url_raccolta).state;
+                request_headers:
+                  Content-Type: application/json
+                  Authorization: !lambda return rete::autorizzazione.c_str();
+                body: !lambda return rete::corpo;
+                capture_response: true
+                max_response_buffer_size: 512
+                on_response:
+                  then:
+                    - lambda: |-
+                        const int codice = response->status_code;
+                        const char *esito = "Errore del server";
+                        if (codice == 200) esito = "Invio riuscito";
+                        else if (codice == 401) esito = "Token non valido o stazione sospesa";
+                        else if (codice == 422) esito = "Dati rifiutati dal server";
+                        else if (codice == 429) esito = "Invii troppo ravvicinati";
+                        else if (codice == 503) esito = "Server non disponibile";
+                        id(ultimo_invio).publish_state(esito);
+                        if (codice == 200) {
+                          const std::string nuovo = rete::trova_endpoint(body);
+                          if (!nuovo.empty() && nuovo != id(url_raccolta).state && rete::indirizzo_ammesso(nuovo))
+                            id(url_raccolta).make_call().set_value(nuovo).perform();
+                        }
+                on_error:
+                  then:
+                    - lambda: id(ultimo_invio).publish_state("Server non raggiungibile");
+
+# Stima best-effort della sorgente di un picco di fumo (soglie da tarare).
+script:
+  - id: applica_protezione
+    then:
+      - lambda: |-
+          const bool protetto = id(password_dispositivo)[0] != 0;
+          // Senza password ESPHome lascia passare tutte le richieste
+          web_server_base::global_web_server_base->set_auth_password(protetto ? id(password_dispositivo) : nullptr);
+          id(ota_esphome).set_auth_password(id(password_dispositivo));
+          id(stato_protezione).publish_state(protetto ? "Protetto da password" : "Aperto, senza password");
+  - id: togli_password
+    then:
+      - lambda: |-
+          memset(id(password_dispositivo), 0, sizeof(id(password_dispositivo)));
+          id(applica_protezione).execute();
+          ESP_LOGW("rete", "Password del pannello tolta");
+  - id: valuta_picco
+    then:
+      - lambda: |-
+          const float pm1 = id(pm_1).state, pm25 = id(pm_25).state, pm10 = id(pm_10).state;
+          if (std::isnan(pm25)) return;
+
+          const float r25_10 = pm10 >= 1 ? pm25 / pm10 : NAN;
+          const float r1_25 = pm25 >= 1 ? pm1 / pm25 : NAN;
+
+          // Baseline: alla prima lettura parte dal valore attuale, poi sale
+          // lentamente (~3 h) e scende più in fretta (~30 min); ferma durante un picco
+          if (std::isnan(id(pm25_base))) id(pm25_base) = pm25;
+          const float eccesso = pm25 - id(pm25_base);
+          if (eccesso >= id(soglia_eccesso).state && pm25 >= id(soglia_minima).state)
+            id(letture_sopra)++;
+          else
+            id(letture_sopra) = 0;
+          const bool in_picco = id(letture_sopra) >= 2;
+          if (!in_picco) {
+            const float alpha = pm25 > id(pm25_base) ? 1.0f / 360 : 1.0f / 60;
+            id(pm25_base) += alpha * (pm25 - id(pm25_base));
+          }
+          id(picco_pm).publish_state(in_picco);
+
+          // I testi sono quelli ammessi dal server (formato.py): un testo nuovo va aggiunto anche lì
+          std::string sorgente = "Nessun picco";
+          if (in_picco) {
+            const float voc = id(voc_idx).state, nox = id(nox_idx).state;
+            const float umidita = id(bme_hum).state;
+            // Confronti con NAN danno false: senza dati si resta su "Indeterminato"
+            const bool plastica = voc >= id(soglia_voc).state && nox >= id(soglia_nox).state;
+            const bool legna = r25_10 >= id(soglia_rapporto_25_10).state &&
+                               r1_25 >= id(soglia_rapporto_1_25).state &&
+                               voc < id(soglia_voc).state;
+            // Con nebbia o pioggia il PMS5003 sovrastima il particolato
+            if (umidita >= id(soglia_umidita).state) sorgente = "Indeterminato (umidità alta)";
+            else if (plastica) sorgente = "Plastica/altro materiale (stima)";
+            else if (legna) sorgente = "Legna (stima)";
+            else sorgente = "Indeterminato";
+            rete::picco = true;
+            rete::sorgente = sorgente;
+          }
+          if (id(sorgente_probabile).state != sorgente)
+            id(sorgente_probabile).publish_state(sorgente);
+
+number:
+  - platform: template
+    name: "Soglia eccesso PM2.5"
+    web_server:
+      sorting_group_id: sez_avanzate
+      sorting_weight: 1
+    id: soglia_eccesso
+    unit_of_measurement: "µg/m³"
+    min_value: 1
+    max_value: 100
+    step: 1
+    initial_value: 15
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: box
+  - platform: template
+    name: "Soglia minima PM2.5"
+    web_server:
+      sorting_group_id: sez_avanzate
+      sorting_weight: 2
+    id: soglia_minima
+    unit_of_measurement: "µg/m³"
+    min_value: 0
+    max_value: 200
+    step: 1
+    initial_value: 20
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: box
+  - platform: template
+    name: "Soglia umidità"
+    web_server:
+      sorting_group_id: sez_avanzate
+      sorting_weight: 3
+    id: soglia_umidita
+    unit_of_measurement: "%"
+    min_value: 50
+    max_value: 100
+    step: 1
+    initial_value: 85
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: box
+  - platform: template
+    name: "Soglia VOC Index"
+    web_server:
+      sorting_group_id: sez_avanzate
+      sorting_weight: 4
+    id: soglia_voc
+    min_value: 100
+    max_value: 500
+    step: 5
+    initial_value: 250
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: box
+  - platform: template
+    name: "Soglia NOx Index"
+    web_server:
+      sorting_group_id: sez_avanzate
+      sorting_weight: 5
+    id: soglia_nox
+    min_value: 1
+    max_value: 500
+    step: 1
+    initial_value: 20
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: box
+  - platform: template
+    name: "Soglia rapporto PM2.5 su PM10"
+    web_server:
+      sorting_group_id: sez_avanzate
+      sorting_weight: 6
+    id: soglia_rapporto_25_10
+    min_value: 0.5
+    max_value: 1
+    step: 0.01
+    initial_value: 0.85
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: box
+  - platform: template
+    name: "Soglia rapporto PM1 su PM2.5"
+    web_server:
+      sorting_group_id: sez_avanzate
+      sorting_weight: 7
+    id: soglia_rapporto_1_25
+    min_value: 0.5
+    max_value: 1
+    step: 0.01
+    initial_value: 0.75
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: box
