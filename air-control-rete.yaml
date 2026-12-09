@@ -4,7 +4,7 @@
 # Piano e formato dei dati: docs/piano-rete.md. Il firmware in uso (air-control.yaml) è un'altra cosa.
 
 substitutions:
-  versione: "0.4.3"
+  versione: "0.4.4"
   # Chiave privata per firmare il firmware: sta fuori dal repository e va conservata
   chiave_firma: firma.pem
   # Password della rete WiFi di configurazione (uguale per tutte le schede, serve solo alla prima accensione)

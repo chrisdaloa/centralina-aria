@@ -84,6 +84,43 @@ var e=globalThis,t=e.ShadowRoot&&(e.ShadyCSS===void 0||e.ShadyCSS.nativeShadow)&
 
 ;(() => {
   const riquadro = document.createElement("div");
+  riquadro.style.cssText = "display:none;font-family:system-ui,sans-serif;max-width:700px;margin:8px auto;padding:12px 14px;border:2px solid #03a9f4;border-radius:10px;text-align:center";
+  const testo = document.createElement("p");
+  testo.style.cssText = "margin:0 0 8px";
+  const link = document.createElement("a");
+  link.style.cssText = "display:inline-block;padding:8px 24px;border-radius:8px;background:#03a9f4;color:#000;font-weight:bold;text-decoration:none";
+  riquadro.append(testo, link);
+  document.body.prepend(riquadro);
+  const leggi = async (percorso) => {
+    const risposta = await fetch(percorso).catch(() => null);
+    return risposta?.ok ? (await risposta.json()).value : null;
+  };
+  const controlla = async () => {
+    const esito = await leggi("/text_sensor/Ultimo%20invio");
+    if (esito === "Token non impostato") {
+      testo.textContent = "Questa centralina non è ancora collegata al sito. Per comparire sulla mappa, registrala sul sito: quando ricevi il codice, premi Sblocca modifiche in basso e incollalo in Token di raccolta.";
+      link.textContent = "Registra la centralina";
+    } else if (esito === "Token non valido o stazione sospesa") {
+      testo.textContent = "Il sito non accetta il codice di questa centralina. Controlla di averlo incollato per intero; se non basta, scrivici.";
+      link.textContent = "Apri il sito";
+    } else {
+      riquadro.style.display = "none";
+      return;
+    }
+    // Il sito è quello dell'indirizzo di raccolta, così vale anche per un servizio diverso dal nostro
+    let sito = "https://airdata.1612.it";
+    try { sito = new URL(await leggi("/text/Indirizzo%20di%20raccolta")).origin; } catch (e) {}
+    link.href = sito + (esito === "Token non impostato" ? "/iscrizione" : "/");
+    link.target = "_blank";
+    link.rel = "noopener";
+    riquadro.style.display = "block";
+  };
+  setTimeout(controlla, 3000);
+  setInterval(controlla, 30000);
+})();
+
+;(() => {
+  const riquadro = document.createElement("div");
   riquadro.style.cssText = "display:none;position:sticky;top:8px;z-index:50;background:#1b1b1b;box-shadow:0 2px 12px #000a;font-family:system-ui,sans-serif;max-width:700px;margin:8px auto;padding:12px 14px;border:2px solid #ff9800;border-radius:10px;text-align:center";
   const testo = document.createElement("p");
   testo.style.cssText = "margin:0 0 8px";
