@@ -3,7 +3,7 @@
 # indirizzo di raccolta si impostano dalla scheda.
 
 substitutions:
-  versione: "0.4.1"
+  versione: "0.4.2"
   # Chiave privata per firmare il firmware: non va pubblicata (vedi README)
   chiave_firma: firma.pem
   # Password della rete WiFi di configurazione (uguale per tutte le schede, serve solo alla prima accensione)
@@ -109,6 +109,7 @@ http_request:
 
 update:
   - platform: http_request
+    id: aggiornamento_firmware
     name: "Firmware"
     web_server:
       sorting_group_id: sez_firmware
@@ -358,6 +359,14 @@ button:
     entity_category: config
     on_press:
       - script.execute: togli_password
+  - platform: template
+    name: "Cerca aggiornamenti"
+    web_server:
+      sorting_group_id: sez_firmware
+      sorting_weight: 3
+    entity_category: config
+    on_press:
+      - component.update: aggiornamento_firmware
 
 text:
   # Facoltativa, da 8 a 16 caratteri (utente: admin). Non viene mai restituita né scritta nei log.
@@ -417,6 +426,14 @@ globals:
 # Una volta ogni 2 minuti: medie dell'intervallo in un invio. Se la rete manca o l'invio
 # fallisce, i dati di quell'intervallo si perdono (nessun accumulo in memoria).
 interval:
+  # Se il controllo degli aggiornamenti non è ancora riuscito, riprova senza aspettare 6 ore
+  - interval: 5min
+    then:
+      - if:
+          condition:
+            lambda: return id(aggiornamento_firmware).state == update::UPDATE_STATE_UNKNOWN;
+          then:
+            - component.update: aggiornamento_firmware
   - interval: 120s
     then:
       - lambda: |-

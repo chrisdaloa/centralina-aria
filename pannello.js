@@ -81,3 +81,128 @@ var e=globalThis,t=e.ShadowRoot&&(e.ShadyCSS===void 0||e.ShadyCSS.nativeShadow)&
     }, 2000);
   }, 500);
 })();
+
+;(() => {
+  const riquadro = document.createElement("div");
+  riquadro.style.cssText = "display:none;font-family:system-ui,sans-serif;max-width:700px;margin:8px auto;padding:12px 14px;border:2px solid #ff9800;border-radius:10px;text-align:center";
+  const testo = document.createElement("p");
+  testo.style.cssText = "margin:0 0 8px";
+  const pulsante = document.createElement("button");
+  pulsante.textContent = "Aggiorna";
+  pulsante.style.cssText = "font:inherit;font-weight:bold;padding:8px 24px;border:0;border-radius:8px;background:#ff9800;color:#000;cursor:pointer";
+  // Barra che scorre: la scheda, mentre si aggiorna, non può dire a che punto è
+  const barra = document.createElement("div");
+  barra.style.cssText = "display:none;height:10px;margin:4px 0 8px;border-radius:5px;overflow:hidden;background:#8884";
+  const tratto = document.createElement("div");
+  tratto.style.cssText = "width:35%;height:100%;border-radius:5px;background:#ff9800";
+  barra.append(tratto);
+  tratto.animate([{transform: "translateX(-100%)"}, {transform: "translateX(290%)"}], {duration: 1400, iterations: Infinity});
+  const tempo = document.createElement("p");
+  tempo.style.cssText = "margin:0;font-size:.9em";
+  let orologio = 0;
+  const ferma = () => {
+    clearInterval(orologio);
+    barra.style.display = "none";
+    tempo.textContent = "";
+  };
+  riquadro.append(testo, barra, tempo, pulsante);
+  document.body.prepend(riquadro);
+  let attesa = "";  // versione che si sta installando
+  let inizio = 0;
+  pulsante.onclick = async () => {
+    const stato = await leggi();
+    if (!stato) return;
+    attesa = stato.value;
+    inizio = Date.now();
+    pulsante.style.display = "none";
+    barra.style.display = "block";
+    const conta = () => tempo.textContent = `In corso da ${Math.round((Date.now() - inizio) / 1000)} secondi`;
+    conta();
+    orologio = setInterval(conta, 1000);
+    testo.textContent = `Aggiornamento alla versione ${attesa} in corso. Non togliere la corrente: servono 1 o 2 minuti.`;
+    fetch("/update/Firmware/install", {method: "POST"}).catch(() => {});
+  };
+  const leggi = async () => {
+    const risposta = await fetch("/update/Firmware?detail=all").catch(() => null);
+    return risposta?.ok ? risposta.json() : null;
+  };
+  const controlla = async () => {
+    const stato = await leggi().catch(() => null);
+    if (attesa) {
+      if (stato?.current_version === attesa) {
+        ferma();
+        testo.textContent = `Fatto: ora è installata la versione ${attesa}. Ricarico la pagina.`;
+        setTimeout(() => location.reload(), 3000);
+        return;
+      }
+      if (Date.now() - inizio > 240000) {
+        ferma();
+        testo.textContent = "L'aggiornamento non è riuscito. Ricarica la pagina e riprova.";
+        return;
+      }
+    } else if (stato) {
+      const nuovo = stato.state === "UPDATE AVAILABLE";
+      riquadro.style.display = nuovo ? "block" : "none";
+      if (nuovo) testo.textContent = `È disponibile la versione ${stato.value} (installata: ${stato.current_version}).`;
+    }
+    setTimeout(controlla, 5000);
+  };
+  controlla();
+})();
+
+;customElements.whenDefined("esp-app").then(async () => {
+  const app = document.querySelector("esp-app");
+  await app.updateComplete;
+  await customElements.whenDefined("esp-entity-table");
+  const tabella = app.shadowRoot.querySelector("esp-entity-table");
+  await tabella.updateComplete;
+  const sempre = ["Cerca aggiornamenti"];  // comandi che non cambiano impostazioni
+  let bloccato = true;
+  let scadenza = 0;
+  const applica = () => {
+    for (const riga of tabella.shadowRoot.querySelectorAll("div.entity-row")) {
+      const [, nome, comando] = riga.children;
+      if (!comando?.querySelector("input,button,select,textarea")) continue;
+      const fermo = bloccato && !sempre.includes(nome.textContent.trim());
+      comando.inert = fermo;
+      comando.style.opacity = fermo ? ".45" : "";
+    }
+  };
+  new MutationObserver(applica).observe(tabella.shadowRoot, {childList: true, subtree: true});
+
+  const barra = document.createElement("div");
+  barra.style.cssText = "position:fixed;z-index:10;left:8px;right:8px;bottom:8px;max-width:700px;margin:0 auto;padding:10px 14px;border:2px solid #03a9f4;border-radius:10px;background:#fff;color:#111;font-family:system-ui,sans-serif;text-align:center;box-shadow:0 4px 20px #0006";
+  document.body.append(barra);
+  document.body.style.paddingBottom = "110px";
+  const mostra = (testo, ...pulsanti) => {
+    const riga = document.createElement("div");
+    riga.style.cssText = "margin-bottom:8px";
+    riga.textContent = testo;
+    barra.replaceChildren(riga, ...pulsanti.map(([nome, azione]) => {
+      const p = document.createElement("button");
+      p.textContent = nome;
+      p.style.cssText = "font:inherit;font-weight:bold;margin:0 4px;padding:6px 18px;border:2px solid #0277bd;border-radius:8px;background:#fff;color:#0277bd;cursor:pointer";
+      p.onclick = azione;
+      return p;
+    }));
+  };
+  const blocca = () => {
+    bloccato = true;
+    applica();
+    mostra("\u{1F512} Impostazioni bloccate", ["Sblocca modifiche", chiedi]);
+  };
+  const chiedi = () => mostra(
+    "Attenzione: cambiare le impostazioni può falsare gli avvisi o fermare l'invio dei dati. Sbloccare?",
+    ["Annulla", blocca], ["Sì, sblocca", sblocca]);
+  const sblocca = () => {
+    bloccato = false;
+    scadenza = Date.now() + 300000;
+    applica();
+    mostra("\u{1F513} Modifiche sbloccate: si richiudono dopo 5 minuti di inattività", ["Blocca", blocca]);
+  };
+  for (const evento of ["pointerdown", "keydown"]) {
+    addEventListener(evento, () => { scadenza = Date.now() + 300000; }, true);
+  }
+  setInterval(() => { if (!bloccato && Date.now() > scadenza) blocca(); }, 5000);
+  blocca();
+});
